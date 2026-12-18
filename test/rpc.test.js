@@ -361,3 +361,43 @@ test('callFunction sends nvim_call_function with the args array', async () => {
   child.reply([1, 1, null, 'echo hello']);
   assert.equal(await within(pending), 'echo hello');
 });
+
+// --- exit ordering (regression: close() resolving before the child was reaped)
+
+test('the stream ending does not deliver onExit', async () => {
+  // stdout closes before the process is reaped. Finishing the client on stream
+  // end reported code=null and resolved close() while the child was still alive
+  // -- caught by gryce's "close() reaps the nvim process" test. The exit info
+  // must come from 'exit' only.
+  const { child, rpc } = open();
+  const seen = [];
+  rpc.onExit((info) => seen.push(info));
+  const pending = rpc.request('never answered');
+  await settle();
+
+  child.stdout.end(); // the pipe closes; the process has not exited yet
+  await assert.rejects(within(pending), /stream ended/);
+  assert.equal(seen.length, 0, 'onExit must not fire on stream end');
+  assert.equal(rpc.closed, true, 'but no new work is accepted');
+
+  child.emit('exit', 1, null);
+  assert.equal(seen.length, 1, 'onExit fires on the real exit');
+  assert.equal(seen[0].code, 1, 'and carries the process exit code, not null');
+});
+
+test('close() waits for the process to exit, and reports its code', async () => {
+  const { child, rpc } = open();
+  const seen = [];
+  rpc.onExit((info) => seen.push(info));
+
+  let resolved = false;
+  const closing = rpc.close({ graceMs: 5000 }).then(() => { resolved = true; });
+  await settle();
+  assert.equal(resolved, false, 'close() has not resolved: the child is still alive');
+  assert.equal(rpc.closed, true, 'but no new work is accepted');
+
+  child.emit('exit', 0, null);
+  await closing;
+  assert.equal(resolved, true);
+  assert.equal(seen.length, 1);
+});

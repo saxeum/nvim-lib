@@ -78,14 +78,30 @@ function createClient({ proc: existing, nvim = 'nvim', args = ['--embed', '--hea
   // 'exit' fires once, and a failed spawn fires 'error' then 'close' but never
   // 'exit' -- so without the guard a missing binary would reject twice and skip
   // the onExit callbacks the caller uses to learn the engine is gone.
+  function rejectPending(err) {
+    for (const entry of pending.values()) entry.reject(err);
+    pending.clear();
+  }
+
+  // Deliver onExit exactly once, with the process's own exit code and signal.
+  // Called from 'exit' (and from a spawn 'error'), never from the stream ending:
+  // stdout closes before the process is reaped, so finishing there would resolve
+  // close() while the child was still alive and report code=null -- which is
+  // exactly what gryce's "close() reaps the nvim process" test caught.
   function finish(info, err) {
     if (settled) return;
     settled = true;
     closed = true;
     exitInfo = info;
-    for (const entry of pending.values()) entry.reject(err);
-    pending.clear();
+    rejectPending(err);
     for (const cb of exitCbs.splice(0)) cb(exitInfo, err);
+  }
+
+  // The stream ended: no reply can ever arrive, so nothing new may be sent and
+  // every pending request must fail. The exit info still comes from 'exit'.
+  function transportClosed(err) {
+    closed = true;
+    rejectPending(err);
   }
 
   // Framing: decodeMultiStream handles both boundaries the hand-rolled version
@@ -97,11 +113,12 @@ function createClient({ proc: existing, nvim = 'nvim', args = ['--embed', '--hea
       }
     } catch (err) {
       // A decode failure is fatal to the channel, not a hung request: reject
-      // everything pending rather than leaving callers waiting forever.
-      finish({ code: null, signal: null, error: err }, err);
+      // everything pending rather than leaving callers waiting forever. The
+      // process itself may still be alive and will report its own exit.
+      transportClosed(err);
       return;
     }
-    finish({ code: null, signal: null }, new Error('nvim stream ended'));
+    transportClosed(new Error('nvim stream ended'));
   }
   readLoop();
 
