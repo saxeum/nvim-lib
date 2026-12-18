@@ -156,3 +156,17 @@ suite('an unavailable binary is reported, not an unhandled error', async () => {
   await assert.rejects(c.request('nvim_get_api_info'), /failed to start|ENOENT/);
   assert.ok(await exited, 'onExit reports the failure');
 });
+
+suite('callFunction reaches a VimL function mid-cmdline', async () => {
+  const c = await fresh();
+  // getcmdline et al are the reason callFunction exists: they answer while a
+  // command line is open, which ordinary nvim calls do not.
+  const api = await c.request('nvim_get_api_info');
+  const chan = api[0];
+  c.onRequest('lib:cmdline', () => 'unused');
+  await c.request('nvim_input', ['ohello world']);
+  await sleep(150);
+  const line = await c.callFunction('getline', ['.']);
+  assert.equal(line, 'hello world', 'a real VimL function round-trips');
+  await c.close();
+});

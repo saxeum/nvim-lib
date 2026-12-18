@@ -177,6 +177,16 @@ function createClient({ proc: existing, nvim = 'nvim', args = ['--embed', '--hea
       write([2, method, params]);
     },
 
+    /**
+     * Call a VimL function by name (`nvim_call_function`). Some state is only
+     * reachable that way, not through the api: the command line is `getcmdline`,
+     * `getcmdpos`, `getcmdtype`, and unlike most nvim calls these are not
+     * deferred while a command line is open, so they answer mid-edit.
+     */
+    callFunction(name, args = []) {
+      return this.request('nvim_call_function', [name, args]);
+    },
+
     /** Many handlers per method, so two subsystems can both observe one stream. */
     onNotify(method, fn) {
       if (!notifs.has(method)) notifs.set(method, []);

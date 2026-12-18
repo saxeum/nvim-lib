@@ -349,3 +349,15 @@ test('a stdin error does not crash the process', async () => {
   child.reply([1, 1, null, null]);
   assert.equal(await within(pending), null);
 });
+
+test('callFunction sends nvim_call_function with the args array', async () => {
+  // Some state (the command line) is only reachable as a VimL function, and
+  // those are not deferred while a cmdline is open, so this path must stay
+  // distinct from request('nvim_call_function', ...) at the call site.
+  const { child, rpc } = open();
+  const pending = rpc.callFunction('getcmdline', []);
+  await settle();
+  assert.deepEqual(child.sent, [[0, 1, 'nvim_call_function', ['getcmdline', []]]]);
+  child.reply([1, 1, null, 'echo hello']);
+  assert.equal(await within(pending), 'echo hello');
+});
